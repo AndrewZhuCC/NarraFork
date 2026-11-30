@@ -1264,6 +1264,22 @@ function PolicyFields({
 							onChange({ ...policy, allowKnowledgeWrite: event.currentTarget.checked })
 						}
 					/>
+					<Switch
+						color="orange"
+						label={t("oauthAppsPolicyAllowNarratorModelOverride")}
+						checked={policy.allowNarratorModelOverride ?? false}
+						onChange={(event) =>
+							onChange({ ...policy, allowNarratorModelOverride: event.currentTarget.checked })
+						}
+					/>
+					<Switch
+						color="orange"
+						label={t("oauthAppsPolicyAllowNarratorFastModeOverride")}
+						checked={policy.allowNarratorFastModeOverride ?? false}
+						onChange={(event) =>
+							onChange({ ...policy, allowNarratorFastModeOverride: event.currentTarget.checked })
+						}
+					/>
 				</Stack>
 			</Alert>
 			<Select

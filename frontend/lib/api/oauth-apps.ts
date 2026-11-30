@@ -33,6 +33,8 @@ export interface OAuthAppPolicy {
 	maxSystemPromptChars: number;
 	allowGlobalDevice: boolean;
 	allowKnowledgeWrite: boolean;
+	allowNarratorModelOverride?: boolean;
+	allowNarratorFastModeOverride?: boolean;
 	deviceAccess: DeviceAccessPolicy;
 	messageDetail: OAuthAppMessageDetail;
 }

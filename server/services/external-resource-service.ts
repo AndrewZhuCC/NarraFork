@@ -13,8 +13,10 @@ import {
 	externalMessageDetailAtLeast,
 	stricterExternalMessageDetail,
 } from "@shared/external/message-detail";
+import { type FastModeOverride, normalizeFastModeOverride } from "@shared/fast-mode";
 import { normalizeLocale } from "@shared/i18n-locales";
 import { formatOriginLabel } from "@shared/message-origin";
+import { parseModelId } from "@shared/model-id";
 import { clearedToolOutputSql } from "@shared/narrator-blocks/retention";
 import {
 	MAX_SUBAGENT_SUMMARY_INPUT_BYTES,
@@ -43,6 +45,7 @@ import {
 	type OAuthExternalPermissionMode,
 	type OAuthNarratorProvisionSnapshot,
 } from "../lib/oauth-client-policy";
+import { getVisibleModels } from "../lib/settings";
 import {
 	EXTERNAL_V1_DEFAULT_LIMIT,
 	EXTERNAL_V1_MAX_CURSOR_BYTES,
@@ -183,6 +186,8 @@ export interface ExternalNarratorDto {
 	id: string;
 	title: string | null;
 	status: "idle" | "working" | "waiting" | "archived";
+	model: string | null;
+	fastModeOverride: FastModeOverride;
 	permissionMode: "default" | "acceptEdits" | "bypassPermissions" | "readOnly" | "dontAsk" | null;
 	defaultDeviceId: string | null;
 	projectId: string | null;
@@ -294,6 +299,8 @@ function narratorProvisionIdentity(input: {
 	permissionMode: ExternalPermissionMode;
 	systemPrompt: string | undefined;
 	dangerReflectionPrompt: string | undefined;
+	model?: string;
+	fastModeOverride?: FastModeOverride;
 }): ProvisionIdentity {
 	const base = {
 		version: 2,
@@ -304,10 +311,13 @@ function narratorProvisionIdentity(input: {
 		permissionMode: input.permissionMode,
 		systemPrompt: input.systemPrompt ?? null,
 	};
-	if (input.dangerReflectionPrompt === undefined) return hashProvisionIdentity(base);
 	return hashProvisionIdentity({
 		...base,
-		dangerReflectionPrompt: input.dangerReflectionPrompt,
+		...(input.dangerReflectionPrompt === undefined
+			? {}
+			: { dangerReflectionPrompt: input.dangerReflectionPrompt }),
+		...(input.model === undefined ? {} : { model: input.model }),
+		...(input.fastModeOverride === undefined ? {} : { fastModeOverride: input.fastModeOverride }),
 	});
 }
 
@@ -573,6 +583,8 @@ function toExternalNarratorDto(row: typeof narrators.$inferSelect): ExternalNarr
 		id: row.id,
 		title: row.title,
 		status: row.status,
+		model: row.model,
+		fastModeOverride: normalizeFastModeOverride(row.fastModeOverride),
 		permissionMode: row.permissionMode,
 		defaultDeviceId: row.defaultDeviceId,
 		projectId: row.contextProjectId,
@@ -610,6 +622,8 @@ function freezePolicySnapshot(
 		maxSystemPromptChars: ctx.policy.maxSystemPromptChars,
 		allowGlobalDevice: ctx.policy.allowGlobalDevice,
 		allowKnowledgeWrite: ctx.policy.allowKnowledgeWrite,
+		allowNarratorModelOverride: ctx.policy.allowNarratorModelOverride,
+		allowNarratorFastModeOverride: ctx.policy.allowNarratorFastModeOverride,
 		allowDangerReflectionPrompt: ctx.policy.allowDangerReflectionPrompt,
 		maxDangerReflectionPromptChars: ctx.policy.maxDangerReflectionPromptChars,
 		allowRobotDiagnosticPreset: ctx.policy.allowRobotDiagnosticPreset,
@@ -660,6 +674,23 @@ function resolvePermissionMode(
 	return permissionMode;
 }
 
+function resolveRequestedModel(ctx: ExternalOAuthContext, requested: string): string {
+	if (ctx.policy.allowNarratorModelOverride !== true) {
+		throw externalPolicyForbidden("This OAuth client may not choose a narrator model");
+	}
+	const visible = getVisibleModels();
+	if (visible.includes(requested)) return requested;
+	if (!parseModelId(requested).provider) {
+		const matches = visible.filter((value) => parseModelId(value).model === requested);
+		if (matches.length === 1 && matches[0]) return matches[0];
+		if (matches.length > 1) {
+			throw new ValidationError(
+				`Ambiguous model ${requested}. Choose one of: ${matches.join(", ")}`,
+			);
+		}
+	}
+	throw new ValidationError(`Model ${requested} is not configured or visible`);
+}
 /**
  * Resolve the client-supplied danger reflection appendix against the live policy.
  * Mirrors resolveSystemPrompt: a client that sends the field without the capability is
@@ -1037,6 +1068,11 @@ export async function provisionExternalNarrator(
 	const permissionMode = resolvePermissionMode(ctx, input.permissionMode);
 	const systemPrompt = resolveSystemPrompt(ctx, input.systemPrompt);
 	const dangerReflectionPrompt = resolveDangerReflectionPrompt(ctx, input.dangerReflectionPrompt);
+	const model = input.model === undefined ? undefined : resolveRequestedModel(ctx, input.model);
+	const fastModeOverride = input.fastModeOverride;
+	if (fastModeOverride !== undefined && ctx.policy.allowNarratorFastModeOverride !== true) {
+		throw externalPolicyForbidden("This OAuth client may not set narrator Fast Mode");
+	}
 	const identity = narratorProvisionIdentity({
 		projectId: input.projectId ?? null,
 		defaultDeviceId: defaultDevice.id,
@@ -1044,6 +1080,8 @@ export async function provisionExternalNarrator(
 		permissionMode,
 		systemPrompt,
 		dangerReflectionPrompt,
+		model,
+		fastModeOverride,
 	});
 
 	return provisionLock.acquire(`narrator:${ctx.grantId}:${provisionKey}`, async () => {
@@ -1063,6 +1101,8 @@ export async function provisionExternalNarrator(
 			const prepared = await prepareNarratorCreation({
 				title: input.title ?? `External narrator ${provisionKey}`,
 				permissionMode,
+				model,
+				fastModeOverride,
 				systemPrompt,
 				contextProjectId: input.projectId ?? null,
 				oauthPolicySnapshotJson: freezePolicySnapshot(

@@ -3,6 +3,7 @@ import {
 	EXTERNAL_MESSAGE_LIMIT_BY_DETAIL,
 	type ExternalMessageDetail,
 } from "@shared/external/message-detail";
+import { FAST_MODE_OVERRIDE_VALUES } from "@shared/fast-mode";
 import { SUPPORTED_LOCALES } from "@shared/i18n-locales";
 import { z } from "zod";
 import {
@@ -75,6 +76,8 @@ export const externalNarratorProvisionBodySchema = z
 			.max(OAUTH_NARRATOR_MAX_DEVICES)
 			.transform((deviceIds) => [...new Set(deviceIds)]),
 		title: z.string().trim().min(1).max(200).optional(),
+		model: z.string().trim().min(1).max(200).optional(),
+		fastModeOverride: z.enum(FAST_MODE_OVERRIDE_VALUES).optional(),
 		systemPrompt: z.string().max(10_000).optional(),
 		permissionMode: oauthExternalPermissionModeSchema.optional(),
 		/**

@@ -2824,6 +2824,8 @@
 	"oauthAppsPolicyAllowGlobalDevice": "Allow global device management",
 	"oauthAppsPolicyAllowGlobalDeviceDesc": "Permit device operations that are not restricted to the projects selected in the user's grant.",
 	"oauthAppsPolicyAllowKnowledgeWrite": "Allow knowledge-base writes",
+	"oauthAppsPolicyAllowNarratorModelOverride": "Allow choosing the model for a new narrator",
+	"oauthAppsPolicyAllowNarratorFastModeOverride": "Allow setting Fast Mode for a new narrator",
 	"oauthAppsPolicyAllowKnowledgeWriteDesc": "Permit this client to create or modify knowledge-base content when the granted scopes also allow it.",
 	"oauthAppsPolicyRemoteDiagnosticsTitle": "High-risk remote diagnostics",
 	"oauthAppsPolicyRemoteDiagnosticsDesc": "These capabilities only apply to remote devices this client registered and owns, and are enabled by default. Turn them off below to restrict this client. The NarraFork host itself is never affected by these switches and remains off-limits.",

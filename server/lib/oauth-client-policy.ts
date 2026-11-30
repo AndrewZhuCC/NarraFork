@@ -136,6 +136,8 @@ const oauthClientPolicyShape = {
 	maxSystemPromptChars: z.number().int().min(0).max(10_000),
 	allowGlobalDevice: z.boolean(),
 	allowKnowledgeWrite: z.boolean(),
+	allowNarratorModelOverride: z.boolean(),
+	allowNarratorFastModeOverride: z.boolean(),
 	/**
 	 * Whether this client may supply a danger reflection appendix at provision time.
 	 * Mirrors the systemPrompt pair: a capability switch plus a length ceiling, both
@@ -224,6 +226,9 @@ export const oauthClientPolicySchema = z.preprocess(
 			maxSystemPromptChars: oauthClientPolicyShape.maxSystemPromptChars.default(0),
 			allowGlobalDevice: oauthClientPolicyShape.allowGlobalDevice.default(false),
 			allowKnowledgeWrite: oauthClientPolicyShape.allowKnowledgeWrite.default(false),
+			allowNarratorModelOverride: oauthClientPolicyShape.allowNarratorModelOverride.optional(),
+			allowNarratorFastModeOverride:
+				oauthClientPolicyShape.allowNarratorFastModeOverride.optional(),
 			allowDangerReflectionPrompt:
 				oauthClientPolicyShape.allowDangerReflectionPrompt.default(false),
 			maxDangerReflectionPromptChars:
@@ -359,6 +364,12 @@ export function intersectOAuthClientPolicies(
 		maxSystemPromptChars: Math.min(...policies.map((policy) => policy.maxSystemPromptChars)),
 		allowGlobalDevice: policies.every((policy) => policy.allowGlobalDevice),
 		allowKnowledgeWrite: policies.every((policy) => policy.allowKnowledgeWrite),
+		...(policies.every((policy) => policy.allowNarratorModelOverride === true)
+			? { allowNarratorModelOverride: true }
+			: {}),
+		...(policies.every((policy) => policy.allowNarratorFastModeOverride === true)
+			? { allowNarratorFastModeOverride: true }
+			: {}),
 		allowDangerReflectionPrompt: policies.every((policy) => policy.allowDangerReflectionPrompt),
 		maxDangerReflectionPromptChars: Math.min(
 			...policies.map((policy) => policy.maxDangerReflectionPromptChars),

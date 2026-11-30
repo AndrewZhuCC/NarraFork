@@ -2824,6 +2824,8 @@
 	"oauthAppsPolicyAllowGlobalDevice": "允许全局设备管理",
 	"oauthAppsPolicyAllowGlobalDeviceDesc": "允许执行不受用户授权中所选项目限制的设备操作。",
 	"oauthAppsPolicyAllowKnowledgeWrite": "允许写入知识库",
+	"oauthAppsPolicyAllowNarratorModelOverride": "允许创建叙述者时选模型",
+	"oauthAppsPolicyAllowNarratorFastModeOverride": "允许创建叙述者时设置快速模式",
 	"oauthAppsPolicyAllowKnowledgeWriteDesc": "当已授权范围同时允许时，允许此客户端创建或修改知识库内容。",
 	"oauthAppsPolicyRemoteDiagnosticsTitle": "高风险远程诊断",
 	"oauthAppsPolicyRemoteDiagnosticsDesc": "这些能力只作用于此客户端自己注册并拥有的远程设备，默认已开启；如需限制此客户端可在下方关闭。NarraFork 宿主机不受这些开关影响，始终禁止访问。",
