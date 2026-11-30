@@ -12,6 +12,8 @@ const scopes = [
 	"narrator.read",
 	"narrator.provision",
 	"narrator.send_message",
+	"narrator.interrupt",
+	"message.summary.read",
 	"event.subscribe",
 ];
 
