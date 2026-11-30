@@ -1,0 +1,6 @@
+{
+	"name": "narrafork",
+	"displayName": "NarraFork",
+	"version": "1.0.0",
+	"description": "Delegate work to a NarraFork narrator and get its answer back in this conversation."
+}

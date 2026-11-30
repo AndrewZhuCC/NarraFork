@@ -1,0 +1,12 @@
+{
+	"mcpServers": {
+		"bridge": {
+			"command": "/bin/sh",
+			"args": ["-c", "exec \"$PLUGIN_ROOT/scripts/nf-mcp\""],
+			"timeoutSeconds": 3600,
+			"tools": {
+				"wait": { "eager": true, "background": "always" }
+			}
+		}
+	}
+}
