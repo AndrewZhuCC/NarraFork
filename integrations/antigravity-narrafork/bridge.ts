@@ -28,6 +28,7 @@ type Narrator = {
 	status: "idle" | "working" | "waiting" | "archived";
 	substatus: string[];
 	errorMessage: string | null;
+	cwd?: string | null;
 	model?: string | null;
 	fastModeOverride?: string;
 };
@@ -173,6 +174,15 @@ function runMcp() {
 			inputSchema: {
 				task: z.string().min(1).max(10_000),
 				title: z.string().trim().min(1).max(200).optional(),
+				cwd: z
+					.string()
+					.trim()
+					.min(1)
+					.max(4096)
+					.optional()
+					.describe(
+						"Absolute directory on the NF execution device. Use the explicit destination, or the current Antigravity workspace for project tasks. Omit only for tasks that do not use a project.",
+					),
 				model: z
 					.string()
 					.trim()
@@ -186,7 +196,7 @@ function runMcp() {
 					.describe("on = Fast, off = disabled, ultrafast = Ultrafast, omitted = NF preference"),
 			},
 		},
-		async ({ task, title, model, fastModeOverride }) => {
+		async ({ task, title, cwd, model, fastModeOverride }) => {
 			const config = await readConfig();
 			if (!config.deviceId)
 				throw new Error("Complete NF OAuth login and provision the dedicated executor first.");
@@ -197,6 +207,7 @@ function runMcp() {
 					method: "PUT",
 					body: JSON.stringify({
 						title,
+						cwd,
 						model,
 						fastModeOverride,
 						deviceId: config.deviceId,
@@ -207,6 +218,7 @@ function runMcp() {
 			const submitted = {
 				narratorId: narrator.id,
 				url: link(config, narrator.id),
+				cwd: narrator.cwd,
 				model: narrator.model,
 				fastModeOverride: narrator.fastModeOverride,
 			};

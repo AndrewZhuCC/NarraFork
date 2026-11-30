@@ -91,6 +91,7 @@ import {
 	narratorService,
 	prepareNarratorCreation,
 	publishNarratorCreated,
+	resolveRemoteCreationCwd,
 } from "./narrator-service";
 import { interruptNarrator, sendMessage } from "./narrator-session";
 import { recordOAuthGrantEventInTransaction } from "./oauth-grant-service";
@@ -190,6 +191,7 @@ export interface ExternalNarratorDto {
 	fastModeOverride: FastModeOverride;
 	permissionMode: "default" | "acceptEdits" | "bypassPermissions" | "readOnly" | "dontAsk" | null;
 	defaultDeviceId: string | null;
+	cwd: string | null;
 	projectId: string | null;
 	lastMessageAt: string | null;
 	createdAt: string;
@@ -296,6 +298,7 @@ function narratorProvisionIdentity(input: {
 	projectId: string | null | undefined;
 	defaultDeviceId: string;
 	deviceIds: readonly string[];
+	cwd?: string;
 	permissionMode: ExternalPermissionMode;
 	systemPrompt: string | undefined;
 	dangerReflectionPrompt: string | undefined;
@@ -316,6 +319,7 @@ function narratorProvisionIdentity(input: {
 		...(input.dangerReflectionPrompt === undefined
 			? {}
 			: { dangerReflectionPrompt: input.dangerReflectionPrompt }),
+		...(input.cwd === undefined ? {} : { cwd: input.cwd }),
 		...(input.model === undefined ? {} : { model: input.model }),
 		...(input.fastModeOverride === undefined ? {} : { fastModeOverride: input.fastModeOverride }),
 	});
@@ -587,6 +591,7 @@ function toExternalNarratorDto(row: typeof narrators.$inferSelect): ExternalNarr
 		fastModeOverride: normalizeFastModeOverride(row.fastModeOverride),
 		permissionMode: row.permissionMode,
 		defaultDeviceId: row.defaultDeviceId,
+		cwd: row.cwd,
 		projectId: row.contextProjectId,
 		lastMessageAt: row.lastMessageAt,
 		createdAt: row.createdAt,
@@ -1077,6 +1082,7 @@ export async function provisionExternalNarrator(
 		projectId: input.projectId ?? null,
 		defaultDeviceId: defaultDevice.id,
 		deviceIds,
+		cwd: input.cwd,
 		permissionMode,
 		systemPrompt,
 		dangerReflectionPrompt,
@@ -1098,8 +1104,13 @@ export async function provisionExternalNarrator(
 		}
 
 		try {
+			const cwd =
+				input.cwd === undefined
+					? undefined
+					: await resolveRemoteCreationCwd(defaultDevice.id, input.cwd);
 			const prepared = await prepareNarratorCreation({
 				title: input.title ?? `External narrator ${provisionKey}`,
+				cwd,
 				permissionMode,
 				model,
 				fastModeOverride,

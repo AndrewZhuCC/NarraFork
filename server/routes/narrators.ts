@@ -27,7 +27,6 @@ import {
 	MAX_NARRATOR_ATTACHMENT_BYTES,
 	MAX_STAGED_ATTACHMENTS_TOTAL_BYTES,
 } from "@shared/text-file-types";
-import { isAbsoluteForFlavor, normalizeWorkspacePathFlavor } from "@shared/workspace-directories";
 import {
 	aliasedTable,
 	and,
@@ -69,7 +68,6 @@ import {
 } from "../db/schema";
 import { readQuery, readQueryFirst } from "../db/worker-read";
 import { localBackend } from "../lib/agent/execution/local-backend";
-import { resolveBackend } from "../lib/agent/execution/registry";
 import { getFileReferenceSnapshots } from "../lib/agent/file-reference-projection";
 import { decodeFileBytes, looksBinary } from "../lib/agent/tools/encoding";
 import { takeOverExitPlanReflection } from "../lib/agent/tools/exit-plan-reflection";
@@ -447,6 +445,7 @@ import {
 	handleUnloadToolCommand,
 	interruptManualBash,
 	narratorService,
+	resolveRemoteCreationCwd,
 } from "../services/narrator-service";
 import {
 	acceptUserMessage,
@@ -1772,46 +1771,6 @@ async function resolveCreationDevice(
 	const devices = (await resolveSessionDevices(projectId ?? null, userId)) ?? [];
 	const resolved = resolveNarratorDefaultDeviceRequest(requested, devices, { allowLocal: true });
 	return resolved ?? "local";
-}
-
-/**
- * Validate a creation directory on a remote device.
- *
- * The path belongs to that machine, so it is checked in that machine's grammar and by
- * that machine's own filesystem call — resolving it here would both misjudge a Windows
- * path as relative and silently accept a directory that only exists on the server.
- * There is deliberately no fallback to the device default directory: the session would
- * then start somewhere the user did not pick.
- */
-async function resolveRemoteCreationCwd(
-	deviceId: string,
-	requestedCwd: string | undefined,
-): Promise<string> {
-	let backend: ReturnType<typeof resolveBackend>;
-	try {
-		backend = resolveBackend({ requested: deviceId });
-	} catch {
-		throw new ValidationError(`Device is offline: ${deviceId}`);
-	}
-	const flavor = normalizeWorkspacePathFlavor(backend.pathFlavor);
-	const requested = requestedCwd?.trim();
-	if (!requested)
-		throw new ValidationError("Choose a working directory for the selected execution device");
-	if (!isAbsoluteForFlavor(requested, flavor))
-		throw new ValidationError("Working directory must be an absolute path on that device");
-	const normalized = backend.paths.normalize(requested);
-	let isDirectory = false;
-	let resolvedPath: string | undefined;
-	try {
-		const stat = await backend.statFile(normalized);
-		isDirectory = stat?.isDirectory === true;
-		resolvedPath = stat?.resolvedPath;
-	} catch (err) {
-		throw new ValidationError(err instanceof Error ? err.message : String(err));
-	}
-	if (!isDirectory)
-		throw new ValidationError("Working directory does not exist or is not accessible");
-	return resolvedPath ?? normalized;
 }
 
 /**

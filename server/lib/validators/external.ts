@@ -76,6 +76,7 @@ export const externalNarratorProvisionBodySchema = z
 			.max(OAUTH_NARRATOR_MAX_DEVICES)
 			.transform((deviceIds) => [...new Set(deviceIds)]),
 		title: z.string().trim().min(1).max(200).optional(),
+		cwd: z.string().trim().min(1).max(4096).optional(),
 		model: z.string().trim().min(1).max(200).optional(),
 		fastModeOverride: z.enum(FAST_MODE_OVERRIDE_VALUES).optional(),
 		systemPrompt: z.string().max(10_000).optional(),
