@@ -80,6 +80,7 @@ import {
 import { resolveInjectedDevices } from "../lib/device-injection-trait";
 import { AppError, catalogError, NotFoundError, ValidationError } from "../lib/errors";
 import { stallTimeBetween } from "../lib/event-loop-monitor";
+import { EXTERNAL_PARENT_PROMPT } from "../lib/external-parent";
 import { hotSafe } from "../lib/hot-safe";
 import { t } from "../lib/i18n";
 import { generateId } from "../lib/id";
@@ -1569,6 +1570,7 @@ async function createNarrator(
 				await resolveTaskBackend(narratorId).catch(() => "spec" as const),
 				narrator.type,
 			),
+			runtimeHints: initialOAuthRuntime ? EXTERNAL_PARENT_PROMPT : undefined,
 			// An outline session plans in the outline (outline P2 PR 8).
 			...(isPlanMode
 				? await (async () => {

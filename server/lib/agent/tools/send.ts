@@ -1,5 +1,6 @@
 import { cleanAssistantText } from "@shared/citations";
 import { z } from "zod/v4";
+import { isExternalParentSend } from "../../external-parent";
 import type { ToolContext, ToolDefinition, ToolResult } from "../types";
 
 /**
@@ -147,6 +148,24 @@ export const sendTool: ToolDefinition = {
 			resume?: boolean;
 			model?: string;
 		};
+		if (ctx.externalParent) {
+			if (!isExternalParentSend(raw)) {
+				return {
+					output:
+						'Use Send({ id: "parent", message }) to report to the app that delegated this task.',
+					isError: true,
+				};
+			}
+			ctx.signal.throwIfAborted();
+			return {
+				output: JSON.stringify({
+					externalParent: ctx.externalParent,
+					queued: true,
+					note: "Your message is saved for the external parent. Continue independent work, or end this turn and wait for its reply.",
+				}),
+				metadata: { kind: "external_parent_message", recipient: ctx.externalParent },
+			};
+		}
 		// Weak models fill optional strings with ""; only a non-empty user selects bot mode.
 		if (raw.user?.trim()) return sendToUser(raw, ctx);
 		if (!raw.message?.trim()) {

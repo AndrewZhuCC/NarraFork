@@ -3873,6 +3873,11 @@ export async function shouldAutoAllowSendWithinScope(
 ): Promise<boolean> {
 	try {
 		if (!caller) return false;
+		const { isExternalParentSend } = await import("../lib/external-parent");
+		if (isExternalParentSend(input)) {
+			const { resolveOAuthNarratorRuntimePolicy } = await import("./oauth-narrator-runtime-policy");
+			if (await resolveOAuthNarratorRuntimePolicy(narratorId, undefined, options)) return true;
+		}
 		// A bot's message to a person is its only voice; asking approval for every reply
 		// would make it mute. Delivery re-reads the bot trait, so a non-bot never gets here
 		// to a successful send.
@@ -5070,6 +5075,11 @@ function captureFinalOAuthAuthority(
 		.limit(129)
 		.all();
 	for (const id of ids) {
+		if (id === LOCAL_DEVICE_ID) {
+			if (policy.deviceAccess.host === "denied")
+				finalPermissionDeny("OAuth host access was revoked");
+			continue;
+		}
 		const device = devices.find((item) => item.id === id),
 			binding = bindings.find((item) => item.resourceId === id);
 		if (

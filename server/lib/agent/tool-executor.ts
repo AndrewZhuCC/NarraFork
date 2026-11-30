@@ -1408,6 +1408,7 @@ async function executeToolUntraced(
 			skillScopeKey: config.skillScopeKey,
 			blockedSkills: config.blockedSkills,
 			parentNarratorId: config.parentNarratorId,
+			externalParent: config.externalParent,
 			runtimePolicy: config.runtimePolicy,
 			bot: config.bot,
 			userId: config.userId,

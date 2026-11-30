@@ -19,6 +19,9 @@ const BASE_EXTERNAL_TOOLS = [
 	"Glob",
 	"Grep",
 	"SwitchDevice",
+	"Send",
+	"Await",
+	"Watch",
 	"KnowledgeSearch",
 	"KnowledgeRead",
 ] as const;
@@ -273,6 +276,12 @@ export async function resolveOAuthNarratorRuntimePolicy(
 	);
 	const devicesById = new Map(deviceRows.map((device) => [device.id, device]));
 	for (const deviceId of snapshot.deviceIds) {
+		if (deviceId === "local") {
+			if (policy.deviceAccess.host === "denied") {
+				throw runtimeForbidden("OAuth app no longer permits execution on the NF host");
+			}
+			continue;
+		}
 		const device = devicesById.get(deviceId);
 		const deviceProvenance = device
 			? await integrationResourceBindingService.get("device", device.id, readOptions)

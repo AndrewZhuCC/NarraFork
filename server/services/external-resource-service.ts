@@ -15,9 +15,9 @@ import {
 } from "@shared/external/message-detail";
 import { type FastModeOverride, normalizeFastModeOverride } from "@shared/fast-mode";
 import { normalizeLocale } from "@shared/i18n-locales";
-import { formatOriginLabel } from "@shared/message-origin";
 import { parseModelId } from "@shared/model-id";
 import { clearedToolOutputSql } from "@shared/narrator-blocks/retention";
+import type { ReasoningEffort } from "@shared/reasoning-effort";
 import {
 	MAX_SUBAGENT_SUMMARY_INPUT_BYTES,
 	MAX_SUBAGENT_SUMMARY_VALUE_CHARS,
@@ -45,7 +45,7 @@ import {
 	type OAuthExternalPermissionMode,
 	type OAuthNarratorProvisionSnapshot,
 } from "../lib/oauth-client-policy";
-import { getVisibleModels } from "../lib/settings";
+import { getSubagentVisibleModels } from "../lib/settings";
 import {
 	EXTERNAL_V1_DEFAULT_LIMIT,
 	EXTERNAL_V1_MAX_CURSOR_BYTES,
@@ -93,7 +93,7 @@ import {
 	publishNarratorCreated,
 	resolveRemoteCreationCwd,
 } from "./narrator-service";
-import { interruptNarrator, sendMessage } from "./narrator-session";
+import { acceptUserMessage, interruptNarrator } from "./narrator-session";
 import { recordOAuthGrantEventInTransaction } from "./oauth-grant-service";
 import { assertOAuthNarratorRuntimeActive } from "./oauth-narrator-runtime-policy";
 import {
@@ -189,6 +189,7 @@ export interface ExternalNarratorDto {
 	status: "idle" | "working" | "waiting" | "archived";
 	model: string | null;
 	fastModeOverride: FastModeOverride;
+	reasoningEffort: ReasoningEffort | null;
 	permissionMode: "default" | "acceptEdits" | "bypassPermissions" | "readOnly" | "dontAsk" | null;
 	defaultDeviceId: string | null;
 	cwd: string | null;
@@ -303,6 +304,7 @@ function narratorProvisionIdentity(input: {
 	systemPrompt: string | undefined;
 	dangerReflectionPrompt: string | undefined;
 	model?: string;
+	reasoningEffort?: ReasoningEffort | null;
 	fastModeOverride?: FastModeOverride;
 }): ProvisionIdentity {
 	const base = {
@@ -321,6 +323,7 @@ function narratorProvisionIdentity(input: {
 			: { dangerReflectionPrompt: input.dangerReflectionPrompt }),
 		...(input.cwd === undefined ? {} : { cwd: input.cwd }),
 		...(input.model === undefined ? {} : { model: input.model }),
+		...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
 		...(input.fastModeOverride === undefined ? {} : { fastModeOverride: input.fastModeOverride }),
 	});
 }
@@ -582,13 +585,19 @@ function externalMessageUsage(row: {
 	return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
-function toExternalNarratorDto(row: typeof narrators.$inferSelect): ExternalNarratorDto {
+export function toExternalNarratorDto(
+	row: Pick<
+		typeof narrators.$inferSelect,
+		Exclude<keyof ExternalNarratorDto, "projectId"> | "contextProjectId"
+	>,
+): ExternalNarratorDto {
 	return {
 		id: row.id,
 		title: row.title,
 		status: row.status,
 		model: row.model,
 		fastModeOverride: normalizeFastModeOverride(row.fastModeOverride),
+		reasoningEffort: row.reasoningEffort,
 		permissionMode: row.permissionMode,
 		defaultDeviceId: row.defaultDeviceId,
 		cwd: row.cwd,
@@ -683,7 +692,7 @@ function resolveRequestedModel(ctx: ExternalOAuthContext, requested: string): st
 	if (ctx.policy.allowNarratorModelOverride !== true) {
 		throw externalPolicyForbidden("This OAuth client may not choose a narrator model");
 	}
-	const visible = getVisibleModels();
+	const visible = getSubagentVisibleModels();
 	if (visible.includes(requested)) return requested;
 	if (!parseModelId(requested).provider) {
 		const matches = visible.filter((value) => parseModelId(value).model === requested);
@@ -1066,7 +1075,13 @@ export async function provisionExternalNarrator(
 	// binding (the sole isolation boundary after de-projectization), so a separate
 	// assertExternalDeviceBinding call here would re-query the same binding.
 	const devices = await Promise.all(
-		deviceIds.map((deviceId) => requireOwnedExternalDevice(ctx, deviceId)),
+		deviceIds.map((deviceId) => {
+			if (deviceId !== "local") return requireOwnedExternalDevice(ctx, deviceId);
+			if (ctx.policy.deviceAccess.host === "denied") {
+				throw externalPolicyForbidden("This OAuth app does not allow execution on the NF host");
+			}
+			return { id: "local" };
+		}),
 	);
 	const defaultDevice = devices.find((device) => device.id === input.deviceId);
 	if (!defaultDevice) throw new ValidationError("deviceIds must include deviceId");
@@ -1074,6 +1089,9 @@ export async function provisionExternalNarrator(
 	const systemPrompt = resolveSystemPrompt(ctx, input.systemPrompt);
 	const dangerReflectionPrompt = resolveDangerReflectionPrompt(ctx, input.dangerReflectionPrompt);
 	const model = input.model === undefined ? undefined : resolveRequestedModel(ctx, input.model);
+	if (input.reasoningEffort !== undefined && ctx.policy.allowNarratorModelOverride !== true) {
+		throw externalPolicyForbidden("This OAuth app may not select reasoning effort");
+	}
 	const fastModeOverride = input.fastModeOverride;
 	if (fastModeOverride !== undefined && ctx.policy.allowNarratorFastModeOverride !== true) {
 		throw externalPolicyForbidden("This OAuth client may not set narrator Fast Mode");
@@ -1088,6 +1106,7 @@ export async function provisionExternalNarrator(
 		dangerReflectionPrompt,
 		model,
 		fastModeOverride,
+		reasoningEffort: input.reasoningEffort,
 	});
 
 	return provisionLock.acquire(`narrator:${ctx.grantId}:${provisionKey}`, async () => {
@@ -1114,6 +1133,7 @@ export async function provisionExternalNarrator(
 				permissionMode,
 				model,
 				fastModeOverride,
+				reasoningEffort: input.reasoningEffort,
 				systemPrompt,
 				contextProjectId: input.projectId ?? null,
 				oauthPolicySnapshotJson: freezePolicySnapshot(
@@ -1610,7 +1630,7 @@ export async function listExternalNarratorMessages(
 	// Grant ownership is the boundary; the integration-scoped check above suffices.
 	await requireOwnedExternalNarrator(ctx, narratorId);
 	const limit = normalizeLimit(input, externalMessageLimitCeiling(detail));
-	const cursor = decodeMessageCursor(input?.cursor);
+	const cursor = decodeMessageCursor(input?.cursor) ?? input?.afterSeq ?? null;
 	const descending = input?.order === "desc";
 	// System rows are surfaced only as compaction markers, and only once a client
 	// has asked for structure — the legacy text projection's role filter is part of
@@ -1791,19 +1811,17 @@ export async function sendExternalNarratorMessage(
 	ctx: ExternalOAuthContext,
 	narratorId: string,
 	input: ExternalSendMessageInput,
-	/** Raw `Accept-Language` value, used only when the body omits `locale`. */
 	requestLocale?: string | null,
-): Promise<{ accepted: true; narratorId: string }> {
-	// Measured before authorizing so the audit row carries the size, but computed
-	// defensively: a malformed body must still fail authorization first (403 before
-	// 400) rather than being rejected as invalid by an unauthorized caller.
+): Promise<{
+	accepted: true;
+	narratorId: string;
+	inputId: string;
+	messageId: string | null;
+	seq: number | null;
+	queued: boolean;
+}> {
 	const messageBytes =
-		typeof (input as { message?: unknown } | null | undefined)?.message === "string"
-			? textEncoder.encode((input as { message: string }).message).byteLength
-			: 0;
-	// One authorization for one operation. Grant ownership is the boundary, so this
-	// integration-scoped check does not re-assert project membership; requestBytes is
-	// reported for auditing, not enforced here (the size limits below do that).
+		typeof input?.message === "string" ? textEncoder.encode(input.message).byteLength : 0;
 	await requireExternalOperation(ctx, {
 		operation: "narrator.send_message",
 		capability: "narrator.send_message",
@@ -1815,37 +1833,29 @@ export async function sendExternalNarratorMessage(
 		!input ||
 		typeof input !== "object" ||
 		Array.isArray(input) ||
-		// This service-level allowlist is deliberately independent of the route schema so a
-		// direct caller cannot smuggle extra fields into sendMessage.
-		Object.keys(input).some((key) => key !== "message" && key !== "locale") ||
+		Object.keys(input).some((key) => !["message", "locale", "queueMode"].includes(key)) ||
 		typeof input.message !== "string" ||
-		input.message.length === 0 ||
+		!input.message.trim() ||
 		input.message.length > EXTERNAL_V1_MAX_MESSAGE_CHARS ||
-		messageBytes > EXTERNAL_V1_MAX_MESSAGE_BYTES
-	) {
-		throw new ValidationError("External narrator messages must contain only bounded plain text");
-	}
+		messageBytes > EXTERNAL_V1_MAX_MESSAGE_BYTES ||
+		(input.queueMode !== undefined && !["turn", "tool", "interrupt"].includes(input.queueMode))
+	)
+		throw new ValidationError("Invalid external narrator message");
 	await assertOAuthNarratorRuntimeActive(narratorId, ctx.userId);
-	// Sent by a third-party integration on the grant user's behalf: keep the user
-	// for attribution, but label the channel so it is not shown as a direct message.
-	//
-	// The locale is not cosmetic: it selects the language of the tool/system prompts injected
-	// into the narrator context (server/lib/i18n.ts). Hardcoding "en" meant a Chinese diagnosis
-	// session got English instructions mixed into its context on every turn.
-	// Body wins over the request header; both fall back to the server default.
-	await sendMessage(
+	const accepted = await acceptUserMessage(narratorId, input.message, {
+		locale: normalizeLocale(input.locale ?? requestLocale ?? null),
+		userId: ctx.userId,
+		queueMode: input.queueMode ?? "turn",
+	});
+	return {
+		accepted: true,
 		narratorId,
-		input.message,
-		undefined,
-		normalizeLocale(input.locale ?? requestLocale ?? null),
-		false,
-		null,
-		ctx.userId,
-		undefined,
-		null,
-		{ origin: "user", originLabel: formatOriginLabel("oauth", ctx.clientId) },
-	);
-	return { accepted: true, narratorId };
+		inputId: accepted.buffered ? accepted.id : accepted.userMsg.id,
+		messageId: accepted.buffered ? null : accepted.userMsg.id,
+		// The durable receipt resolves the per-narrator sequence through /inputs/:id.
+		seq: null,
+		queued: accepted.buffered,
+	};
 }
 
 export async function interruptExternalNarrator(

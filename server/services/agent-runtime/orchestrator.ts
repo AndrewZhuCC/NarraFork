@@ -1,10 +1,10 @@
-import { codexUltrafastModelId, supportsCodexUltrafast } from "@shared/fast-mode";
 import { resolve } from "node:path";
 import { readQueryFirst } from "@server/db/worker-read";
 import { providerWaitKind, quotaExhaustedCode } from "@shared/agent-protocol/quota-exhausted";
 import { isAutoModelValue } from "@shared/auto-model";
 import { bufferedRowMode, resolveBufferQueueMode } from "@shared/buffer-queue-mode";
 import { serializeCatalogErrorMessage } from "@shared/error-catalog";
+import { codexUltrafastModelId, supportsCodexUltrafast } from "@shared/fast-mode";
 import { type FileReferenceSnapshot, fileReferenceMessageForDisplay } from "@shared/file-reference";
 import { resolveMcpLoadingMode } from "@shared/mcp-loading-mode";
 import {
@@ -47,6 +47,7 @@ import { queueContextCharacterRefresh } from "../../lib/context-characters";
 import { withDbRetry } from "../../lib/db-resilience";
 import { resolveInjectedDevices } from "../../lib/device-injection-trait";
 import { stallTimeBetween } from "../../lib/event-loop-monitor";
+import { EXTERNAL_PARENT_PROMPT } from "../../lib/external-parent";
 import { logger } from "../../lib/logger";
 import {
 	historyPreparationFailure,
@@ -1497,6 +1498,7 @@ export async function runAgentLoopUnlocked(
 							.filter(Boolean)
 							.join("\n\n"),
 						runtimeHints: [
+							currentOAuth ? EXTERNAL_PARENT_PROMPT : "",
 							"Tool declarations are retained for history compatibility; only currently available tools may execute.",
 							`Runtime capabilities: ${JSON.stringify(runtimePolicy.capabilities)}`,
 							`Await targets: ${runtimeAwaitTargets(runtimePolicy).join(", ")}. Await blocks the current turn until it returns.`,
@@ -2219,6 +2221,7 @@ export async function runAgentLoopUnlocked(
 				resetUpstreamSessionOnFirstRequest: resetUpstreamSessionForThisLoop,
 				disabledTools: active._disabledTools,
 				allowedTools: oauthRuntime ? new Set(oauthRuntime.allowedTools) : undefined,
+				externalParent: oauthRuntime?.clientId,
 				allowLocalExecution: oauthRuntime?.allowLocalExecution ?? true,
 				onToolExecutionFinalAuthorization: buildFinalToolStartAuthorization({
 					narratorId,

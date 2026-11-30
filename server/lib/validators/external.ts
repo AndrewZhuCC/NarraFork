@@ -5,6 +5,7 @@ import {
 } from "@shared/external/message-detail";
 import { FAST_MODE_OVERRIDE_VALUES } from "@shared/fast-mode";
 import { SUPPORTED_LOCALES } from "@shared/i18n-locales";
+import { REASONING_EFFORT_VALUES } from "@shared/reasoning-effort";
 import { z } from "zod";
 import {
 	OAUTH_MAX_DANGER_REFLECTION_PROMPT_CHARS,
@@ -78,6 +79,7 @@ export const externalNarratorProvisionBodySchema = z
 		title: z.string().trim().min(1).max(200).optional(),
 		cwd: z.string().trim().min(1).max(4096).optional(),
 		model: z.string().trim().min(1).max(200).optional(),
+		reasoningEffort: z.enum(REASONING_EFFORT_VALUES).nullable().optional(),
 		fastModeOverride: z.enum(FAST_MODE_OVERRIDE_VALUES).optional(),
 		systemPrompt: z.string().max(10_000).optional(),
 		permissionMode: oauthExternalPermissionModeSchema.optional(),
@@ -114,9 +116,13 @@ export const externalSendMessageBodySchema = z
 		 * clients to be able to send it at all.
 		 */
 		locale: z.enum(SUPPORTED_LOCALES).optional(),
+		queueMode: z.enum(["turn", "tool", "interrupt"]).optional(),
 	})
 	.strict();
 
+export const externalResumeBodySchema = z
+	.object({ locale: z.enum(SUPPORTED_LOCALES).optional() })
+	.strict();
 function createLimitSchema(max: number) {
 	return z
 		.string()
@@ -174,6 +180,7 @@ export function externalMessageLimitCeiling(detail: ExternalMessageDetail): numb
 export const externalMessageListQuerySchema = z
 	.object({
 		cursor: externalCursorSchema,
+		afterSeq: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
 		detail: z
 			.enum(EXTERNAL_MESSAGE_DETAIL_LEVELS)
 			.optional()

@@ -10,9 +10,17 @@ import {
 	externalMessageListQuerySchema,
 	externalNarratorProvisionBodySchema,
 	externalProvisionKeySchema,
+	externalResumeBodySchema,
 	externalSendMessageBodySchema,
 } from "../lib/validators/external";
 import { requireOAuthAuth } from "../middleware/auth";
+import {
+	getExternalInput,
+	listExternalModels,
+	listExternalNarrators,
+	listExternalParentMessages,
+	resumeExternalNarrator,
+} from "../services/external-agent-control";
 import {
 	getExternalDevice,
 	getExternalNarrator,
@@ -122,6 +130,48 @@ externalV1Routes.put("/narrators/provisions/:provisionKey", async (c) => {
 	return c.json(result, result.created ? 201 : 200);
 });
 
+externalV1Routes.get("/models", async (c) =>
+	c.json(await listExternalModels(await requireExternalOAuthContext(c))),
+);
+
+externalV1Routes.get("/narrators", async (c) => {
+	const input = parseListQuery(c);
+	return c.json(
+		await listExternalNarrators(await requireExternalOAuthContext(c), input.cursor, input.limit),
+	);
+});
+
+externalV1Routes.get("/narrators/:id/inputs/:inputId", async (c) =>
+	c.json(
+		await getExternalInput(
+			await requireExternalOAuthContext(c),
+			c.req.param("id"),
+			c.req.param("inputId"),
+		),
+	),
+);
+
+externalV1Routes.get("/narrators/:id/parent-messages", async (c) => {
+	const input = parseListQuery(c);
+	return c.json(
+		await listExternalParentMessages(
+			await requireExternalOAuthContext(c),
+			c.req.param("id"),
+			input.cursor,
+		),
+	);
+});
+
+externalV1Routes.post("/narrators/:id/resume", async (c) => {
+	const input = parseOrThrow(externalResumeBodySchema.safeParse(await readJson(c)));
+	return c.json(
+		await resumeExternalNarrator(
+			await requireExternalOAuthContext(c),
+			c.req.param("id"),
+			input.locale,
+		),
+	);
+});
 externalV1Routes.get("/narrators/:id", async (c) => {
 	const ctx = await requireExternalOAuthContext(c);
 	return c.json(await getExternalNarrator(ctx, c.req.param("id")));

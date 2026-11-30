@@ -169,6 +169,8 @@ export interface ToolContext {
 	bot?: boolean;
 	/** Parent narrator ID — set for subagents, used for Team file-change tracking */
 	parentNarratorId?: string;
+	/** OAuth app acting as this worker's external parent. Server resolved, never tool input. */
+	externalParent?: string;
 	/**
 	 * The user who triggered the current agent-loop turn (sent the message / continued the task).
 	 * Used to resolve knowledge-base ACL caps for this turn. null/undefined → anonymous (public only).
@@ -1135,6 +1137,8 @@ export interface AgentConfig {
 	bot?: boolean;
 	/** Parent narrator ID — set for subagents, passed through to ToolContext for Team tracking */
 	parentNarratorId?: string;
+	/** OAuth app acting as this worker's external parent. Server resolved, never tool input. */
+	externalParent?: string;
 	/** Parent Agent/Task/Send tool_use that spawned this subagent. */
 	parentToolUseId?: string;
 	/** Stable file-change provenance segment inherited by this run. */
