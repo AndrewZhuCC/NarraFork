@@ -266,6 +266,7 @@ test("outline reflection starts once without the standard runner flag and preser
 		(button) => button.textContent === en.planReflect,
 	);
 	expect(buttons).toHaveLength(1);
+	expect(container.textContent).toContain(en.outlinePlan.manualReviewHint);
 	await act(async () => {
 		buttons[0]?.click();
 		buttons[0]?.click();
@@ -275,8 +276,9 @@ test("outline reflection starts once without the standard runner flag and preser
 		(button) => button.textContent === en.planReflecting,
 	);
 	expect(reflecting?.hasAttribute("disabled")).toBe(true);
+	expect(container.textContent).toContain(en.outlinePlan.manualReviewRunning);
 	await act(async () => launch.reject(new Error("could not start")));
-	expect(container.textContent).toContain(en.planReflectionStartFailed);
+	expect(container.textContent).toContain(en.outlinePlan.manualReviewStartFailed);
 	await click(en.outlinePlan.draft);
 	expectDecision("draft");
 });

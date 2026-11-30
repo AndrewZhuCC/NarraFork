@@ -331,6 +331,9 @@ export function InlinePermission({
 				onPlanReflect={onPlanReflect ? handlePlanReflect : undefined}
 				planReflecting={planReflecting}
 				planReflectionFailed={planReflectionFailed}
+				planReflectionAwaitingUser={
+					reflection?.kind === "plan_reflection" && reflection.status === "awaiting_user"
+				}
 			/>
 		);
 	}

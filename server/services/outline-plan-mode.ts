@@ -498,15 +498,18 @@ function withReview(
 	input: Record<string, unknown>,
 	block: OutlinePlanReviewBlock,
 	toolCallId: string | null,
+	returned = false,
 ): { review: OutlinePlanReview; input: Record<string, unknown> } {
 	const review: OutlinePlanReview = { ...block, submittedSeq: submission.seq };
-	handOn(narratorId, toolUseId, {
-		rootId: submission.root.blockId,
-		blockId: review.blockId,
-		round: review.round,
-		submittedSeq: review.submittedSeq,
-		toolCallId,
-	});
+	if (!returned) {
+		handOn(narratorId, toolUseId, {
+			rootId: submission.root.blockId,
+			blockId: review.blockId,
+			round: review.round,
+			submittedSeq: review.submittedSeq,
+			toolCallId,
+		});
+	}
 	// The plan, its counts and `_planSeq` stay the submission's: the review's comments are not
 	// part of the plan's rendering or its diff (review round 1 N1, N2), and the version the person
 	// decides on is the one submitted (S1).
@@ -531,6 +534,7 @@ export async function reviewOutlinePlan(args: {
 	toolCallId?: string | null;
 	input: Record<string, unknown>;
 	comments: readonly PlanReviewCommentInput[];
+	beforeReturn?: () => Promise<void>;
 	/** The person the turn runs for: the commit's responsible person. */
 	userId: string | null;
 	locale: Locale;
@@ -552,6 +556,7 @@ export async function reviewOutlinePlan(args: {
 			userId: args.userId,
 			locale: args.locale,
 			toolCallId: args.toolCallId ?? null,
+			beforeReturn: args.beforeReturn,
 		});
 	} catch (error) {
 		if (error instanceof OutlinePlanError) return { ok: false, message: error.message };
@@ -566,6 +571,7 @@ export async function reviewOutlinePlan(args: {
 			args.input,
 			block,
 			args.toolCallId ?? null,
+			Boolean(args.beforeReturn),
 		),
 	};
 }
@@ -582,6 +588,7 @@ export async function recoverOutlinePlanReview(args: {
 	toolCallId?: string | null;
 	input: Record<string, unknown>;
 	locale: Locale;
+	returned?: boolean;
 }): Promise<{ review: OutlinePlanReview; input: Record<string, unknown> } | null> {
 	const submission = outlinePlanSubmissionOf(args.input);
 	if (!submission) return null;
@@ -591,6 +598,7 @@ export async function recoverOutlinePlanReview(args: {
 		blockId: planReviewBlockId(args.requestId, submission.root.round),
 		round: submission.root.round,
 		toolCallId: args.toolCallId ?? null,
+		returned: args.returned,
 	}).catch(() => null);
 	if (!block) return null;
 	return withReview(
@@ -600,7 +608,23 @@ export async function recoverOutlinePlanReview(args: {
 		args.input,
 		block,
 		args.toolCallId ?? null,
+		args.returned,
 	);
+}
+
+export function outlinePlanReflectionReturnMessage(
+	input: Record<string, unknown>,
+	locale: Locale,
+): string {
+	const submission = outlinePlanSubmissionOf(input);
+	if (!submission) throw new Error("The returned outline plan has no submission");
+	return getOutlinePlanReturnedMessage(locale, {
+		feedback: null,
+		noteAddress: null,
+		rootAddress: submission.root.address,
+		review: submission.review,
+		byReflection: true,
+	});
 }
 
 /**
@@ -612,37 +636,61 @@ export async function outlinePlanReviewPrompt(args: {
 	requestId: string;
 	input: Record<string, unknown>;
 	locale: Locale;
+	/** Review linked on the live approval card, not a fresh tool input's private keys. */
+	previousReviewId?: string;
+	toolCallId?: string | null;
+	returnOnConcerns?: boolean;
 }): Promise<string | null> {
 	const submission = outlinePlanSubmissionOf(args.input);
 	if (!submission) return null;
-	// Without this version's earlier reviews (a cancelled call's; review round 1 N1), while they
-	// are only what the review wrote (review round 2 S3).
-	const labelled = await planReviewBlocks(
-		outlineStore,
-		args.narratorId,
-		{ id: submission.root.blockId, spaceId: submission.root.spaceId },
-		submission.baseSeq,
-	)
-		.then((reviews) =>
-			renderPlanForReview({
-				rootId: submission.root.blockId,
-				seq: submission.seq,
-				omit: omittableReviews(reviews),
-			}),
-		)
-		.catch((error) => {
-			logger.warn("Outline plan could not be rendered for its review", {
-				root: submission.root.address,
-				error: String(error),
-			});
-			return null;
+	const { root, baseSeq } = submission;
+	let labelled: string | null = null;
+	let previous: OutlinePlanReviewBlock | null = null;
+	try {
+		const reviews = await planReviewBlocks(
+			outlineStore,
+			args.narratorId,
+			{ id: root.blockId, spaceId: root.spaceId },
+			Math.max(0, baseSeq - 1),
+		);
+		labelled = await renderPlanForReview({
+			rootId: root.blockId,
+			seq: submission.seq,
+			omit: omittableReviews(reviews),
 		});
+		const returned = [...reviews].find(([, found]) => found.writtenSeq === baseSeq);
+		if (args.previousReviewId && args.toolCallId) {
+			previous = await readPlanReview({
+				session: args.narratorId,
+				rootId: root.blockId,
+				blockId: args.previousReviewId,
+				round: root.round,
+				toolCallId: args.toolCallId,
+			});
+		}
+		if (!previous && returned && root.round > 1) {
+			previous = await readPlanReview({
+				session: args.narratorId,
+				rootId: root.blockId,
+				blockId: returned[0],
+				round: root.round - 1,
+				returned: true,
+			});
+		}
+	} catch (error) {
+		logger.warn("Outline plan could not be rendered for its review", {
+			root: root.address,
+			error: String(error),
+		});
+	}
 	return getOutlinePlanReviewPrompt(args.locale, {
 		requestId: args.requestId,
-		address: submission.root.address,
-		version: submission.root.round,
+		address: root.address,
+		version: root.round,
 		summary: submission.summary,
 		plan: labelled ?? (typeof args.input.plan === "string" ? args.input.plan : ""),
+		previous,
+		returnOnConcerns: args.returnOnConcerns,
 		limits: {
 			comments: OUTLINE_PLAN_LIMITS.reviewComments,
 			chars: OUTLINE_PLAN_LIMITS.reviewCommentChars,

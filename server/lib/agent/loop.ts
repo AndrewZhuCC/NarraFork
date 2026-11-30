@@ -1961,6 +1961,36 @@ export async function resolveExitPlanModeReflection(
 		recoveryGate?.id ??
 		config.toolExecutionBindings?.get(toolUse)?.toolCallId ??
 		null;
+	const restoredReflection = recoveryReflection(recoveryGate);
+	if (
+		restoredReflection?.type === "plan_reflection" &&
+		restoredReflection.requestId &&
+		toolCallId &&
+		outlinePlanSubmissionOf(toolUse.input)
+	) {
+		// The manual review may have committed the return before its tool result was saved.
+		// Recover it against the original version before the resolver reads the next version.
+		const outline = await import("@server/services/outline-plan-mode");
+		const returned = await outline.recoverOutlinePlanReview({
+			narratorId: config.narratorId,
+			requestId: restoredReflection.requestId,
+			toolUseId: toolUse.toolUseId,
+			toolCallId,
+			input: toolUse.input,
+			locale,
+			returned: true,
+		});
+		if (returned) {
+			return {
+				decision: {
+					action: "revise",
+					feedback: outline.outlinePlanReflectionReturnMessage(returned.input, locale),
+					outlineReturned: true,
+				},
+				input: returned.input,
+			};
+		}
+	}
 	const resolvedInput = await resolveExitPlanModeInputWithBackend(
 		config.narratorId,
 		config.cwd,
@@ -1983,7 +2013,6 @@ export async function resolveExitPlanModeReflection(
 		};
 	}
 
-	const restoredReflection = recoveryReflection(recoveryGate);
 	if (
 		restoredReflection?.type === "plan_reflection" &&
 		restoredReflection.status === "awaiting_user"
@@ -2018,6 +2047,8 @@ export async function resolveExitPlanModeReflection(
 	// concerns under the plan and hands it to a person; no concerns approves it as before.
 	const outlinePlan = outlinePlanSubmissionOf(resolvedInput.input) !== null;
 	const outlinePlanMode = outlinePlan ? await import("@server/services/outline-plan-mode") : null;
+	// Only the outline card's explicit request carries this decision-time access check.
+	const returnOutlineOnConcerns = outlinePlan && assertStillAllowed !== undefined;
 	// A new review of this call: whatever an earlier attempt handed on is stale (round 2 N8).
 	outlinePlanMode?.forgetHandedCall(config.narratorId, toolUse.toolUseId);
 	if (outlinePlanMode && restoredReflection?.requestId) {
@@ -2059,6 +2090,11 @@ export async function resolveExitPlanModeReflection(
 				requestId,
 				input: resolvedInput.input,
 				locale,
+				returnOnConcerns: returnOutlineOnConcerns,
+				previousReviewId: returnOutlineOnConcerns
+					? outlinePlanSubmissionOf(toolUse.input)?.review?.blockId
+					: undefined,
+				toolCallId,
 			})
 		: null;
 	const reflectionAbort = new AbortController();
@@ -2072,6 +2108,7 @@ export async function resolveExitPlanModeReflection(
 		toolCallId: toolCallId ?? undefined,
 		restoredStartedAt: restoredReflection?.startedAt,
 		assertStillAllowed,
+		returnOutlineOnConcerns,
 		abortController: reflectionAbort,
 	});
 	const onPreparationAbort = () => {
@@ -2538,7 +2575,7 @@ export function buildExitPlanReflectionDeniedToolResult(
 	locale: Locale,
 	checkFailed = false,
 ): ToolExecResult {
-	if (checkFailed) {
+	if (checkFailed || (decision.action === "revise" && decision.outlineReturned)) {
 		return {
 			output:
 				decision.action === "revise"

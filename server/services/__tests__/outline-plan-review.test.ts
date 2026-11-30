@@ -385,6 +385,95 @@ async function firstPass(
 
 // ── concerns ───────────────────────────────────────────────────────────────────────────────
 
+test("manual outline review returns once, and the next review can approve with no concerns", async () => {
+	const plan = await reviewedWithConcerns();
+	pendingPermissions.delete(plan.rowId);
+	requests.length = 0;
+	turns = [
+		async () => [review({ verdict: "concerns", comments: [{ text: "Set a retry limit" }] })],
+	];
+	const current = { ...plan.toolUse, input: plan.input };
+	const returned = await resolveExitPlanModeReflection(
+		config(plan.id, plan.owner),
+		[],
+		current,
+		undefined,
+		plan.rowId,
+		async () => {},
+	);
+	expect(requests[0]?.prompt).toContain(
+		"Previous review (version 1; context, not part of the plan)",
+	);
+	expect(requests[0]?.prompt).toContain("Say how an import is rolled back");
+	expect(returned.decision).toMatchObject({
+		action: "revise",
+		outlineReturned: true,
+		feedback: expect.stringContaining("Plan review returned your plan for revision."),
+	});
+	expect(await reviewCommits(plan.space.id)).toHaveLength(2);
+	expect((await outlineStore.getBlock(plan.root))?.taskJson?.plan).toMatchObject({
+		state: "planning",
+		round: 1,
+	});
+	const row = await persisted(plan.rowId);
+	const requestId = /Pending review ID: (\S+)/.exec(requests[0]?.prompt ?? "")?.[1];
+	if (!requestId) throw new Error("missing review request ID");
+	expect(row.permissionSuggestions?.[0]).toMatchObject({ status: "cancelled", requestId });
+	requests.length = 0;
+	const recovered = await resolveExitPlanModeReflection(config(plan.id, plan.owner), [], current, {
+		id: plan.rowId,
+		status: "pending",
+		permissionSuggestions: [
+			{ type: "plan_reflection", status: "running", requestId, startedAt: NOW },
+		],
+	});
+	expect(recovered.decision).toEqual(returned.decision);
+	expect(requests).toHaveLength(0);
+	expect(await reviewCommits(plan.space.id)).toHaveLength(2);
+	const next = await exitPlanCall(plan.id, { mode: "outline" });
+	turns = [async () => [review({ verdict: "ok" })]];
+	const result = await resolveExitPlanModeReflection(
+		config(plan.id, plan.owner),
+		[],
+		next.toolUse,
+		undefined,
+		next.rowId,
+		async () => {},
+	);
+	expect(requests[0]?.prompt).toContain(
+		"Previous review (version 1; context, not part of the plan)",
+	);
+	expect(requests[0]?.prompt).toContain("Set a retry limit");
+	expect(result.decision.action).toBe("confirm");
+	expect(await firstPass({ ...plan, toolUse: next.toolUse }, result.input, true)).toContain(
+		"approved as a draft",
+	);
+});
+
+test("manual outline review cannot return a plan after its initiator loses access", async () => {
+	const plan = await planned();
+	const call = await exitPlanCall(plan.id, { mode: "outline" });
+	turns = [async () => [review(concerns(plan.b))]];
+	let checks = 0;
+	const result = await resolveExitPlanModeReflection(
+		config(plan.id, plan.owner),
+		[],
+		call.toolUse,
+		undefined,
+		call.rowId,
+		async () => {
+			if (++checks > 1) throw new Error("access removed");
+		},
+	);
+	expect(checks).toBeGreaterThan(1);
+	expect(result.decision.action).toBe("human");
+	expect(await reviewCommits(plan.space.id)).toHaveLength(0);
+	expect((await outlineStore.getBlock(plan.root))?.taskJson?.plan).toMatchObject({
+		state: "planning",
+		round: 0,
+	});
+});
+
 describe("concerns: comments under the plan, and a person decides", () => {
 	test("the comments are written by plan-review with links and the version; the call waits for a person; the card counts them", async () => {
 		const plan = await reviewedWithConcerns();

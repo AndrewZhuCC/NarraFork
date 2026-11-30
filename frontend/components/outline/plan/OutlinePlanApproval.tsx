@@ -94,12 +94,14 @@ export function OutlinePlanApproval({
 	onPlanReflect,
 	planReflecting = false,
 	planReflectionFailed = false,
+	planReflectionAwaitingUser = false,
 }: {
 	permission: PendingPermission;
 	readOnly: boolean;
 	onPlanReflect?: () => Promise<void> | void;
 	planReflecting?: boolean;
 	planReflectionFailed?: boolean;
+	planReflectionAwaitingUser?: boolean;
 }) {
 	const { t } = useTranslation("narrator");
 	// The global inbox can open from routes that have not preloaded the outline locale.
@@ -294,7 +296,7 @@ export function OutlinePlanApproval({
 								label: planReflecting ? t("planReflecting") : t("planReflect"),
 								color: "violet",
 								variant: "light",
-								tooltip: t("planReflectTooltip"),
+								tooltip: t("outlinePlan.manualReviewHint"),
 								loading: planReflecting,
 								disabled: planReflecting,
 								onClick: () => void onPlanReflect(),
@@ -342,6 +344,15 @@ export function OutlinePlanApproval({
 				{t("outlinePlan.draft")}
 			</Button>
 		</Group>
+	);
+	const reviewGuidance = t(
+		planReflectionFailed
+			? "outlinePlan.manualReviewStartFailed"
+			: planReflecting
+				? "outlinePlan.manualReviewRunning"
+				: planReflectionAwaitingUser || !onPlanReflect
+					? "outlinePlan.manualReviewAwaitingUser"
+					: "outlinePlan.manualReviewHint",
 	);
 
 	return (
@@ -405,6 +416,19 @@ export function OutlinePlanApproval({
 					{t("outlinePlan.agentSummary", { summary: submission.summary })}
 				</Text>
 			)}
+			{!readOnly && (
+				<Text
+					size="xs"
+					c={planReflectionFailed ? "red" : "dimmed"}
+					mb={4}
+					truncate="end"
+					title={reviewGuidance}
+					role="status"
+					data-testid="outline-plan-reflection-guidance"
+				>
+					{reviewGuidance}
+				</Text>
+			)}
 			{error && (
 				<Alert color="orange" variant="light" p={6} mb={4} data-testid="outline-plan-error">
 					<Text size="xs">{error}</Text>
@@ -435,11 +459,6 @@ export function OutlinePlanApproval({
 					setButtonCount={isActive ? setButtonCount : noop}
 					registerActions={isActive ? registerActions : noop}
 				/>
-			)}
-			{planReflectionFailed && (
-				<Text size="xs" c="red" mt={4}>
-					{t("planReflectionStartFailed")}
-				</Text>
 			)}
 			{!REMOTE_BUILD && (
 				<OutlinePlanDiffModal

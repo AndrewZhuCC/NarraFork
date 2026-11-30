@@ -240,7 +240,7 @@ export function predictInlinePermission(
 		return {
 			readOnly: !ctx.canDecide,
 			isExitPlanMode: true,
-			outlinePlanSummaryRows: plan.summary ? 2 : 1,
+			outlinePlanSummaryRows: (plan.summary ? 2 : 1) + (ctx.canDecide ? 1 : 0),
 			feedbackRows: estimatePlaceholderRows(
 				ctx.planFeedbackPlaceholder ?? OUTLINE_PLAN_FEEDBACK_PLACEHOLDER,
 				ctx.innerWidth,

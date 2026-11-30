@@ -342,6 +342,7 @@ export function getOutlinePlanReturnedMessage(
 		feedback: string | null;
 		noteAddress: string | null;
 		rootAddress: string;
+		byReflection?: boolean;
 		/** What the person changed in the plan while deciding, as diff lines; empty: nothing. */
 		edits?: string;
 		/** The plan's root was gone when it was returned (deleted, unticked, moved off). */
@@ -379,8 +380,8 @@ export function getOutlinePlanReturnedMessage(
 			? `按意见修改 \`${input.rootAddress}\` 下的计划，然后再次调用 ExitPlanMode（mode: "outline"）。`
 			: `Revise the plan under \`${input.rootAddress}\` accordingly, then call ExitPlanMode again (mode: "outline").`;
 	return z
-		? `[计划模式] 用户退回了你的计划。你仍处于计划模式。${feedback}${review}${edits}\n\n${next}不要写代码或做任何修改——必须先退出计划模式。`
-		: `[PLAN MODE] The user returned your plan. You are STILL in plan mode.${feedback}${review}${edits}\n\n${next} Do NOT write code or make changes — you must exit plan mode first.`;
+		? `[计划模式] ${input.byReflection ? "计划反思已退回给你修改。" : "用户退回了你的计划。"}你仍处于计划模式。${feedback}${review}${edits}\n\n${next}计划获批前不要写代码或修改项目文件。`
+		: `[PLAN MODE] ${input.byReflection ? "Plan review returned your plan for revision." : "The user returned your plan."} You are STILL in plan mode.${feedback}${review}${edits}\n\n${next} Do not write code or change project files before the plan is approved.`;
 }
 
 /** The message that starts executing an approved outline plan. */
@@ -474,6 +475,11 @@ export function getOutlinePlanReviewPrompt(
 		summary: string | null;
 		/** The plan as an outline, each block labelled with `[sid]`. */
 		plan: string;
+		previous?: {
+			round: number;
+			comments: readonly { text: string; target: { address: string } | null }[];
+		} | null;
+		returnOnConcerns?: boolean;
 		limits: { comments: number; chars: number };
 	},
 ): string {
@@ -482,35 +488,46 @@ export function getOutlinePlanReviewPrompt(
 			? `规划者说这一版改了：${input.summary}\n`
 			: `What the planner says changed in this version: ${input.summary}\n`
 		: "";
-	return zh(locale)
-		? `计划审查：大纲里的一份计划即将交给用户审批。你来审查它；批准或退回由用户决定，不由你决定。
+	const z = zh(locale);
+	const previous = input.previous?.comments.length
+		? `\n${z ? `上一轮审查意见（第 ${input.previous.round} 版，仅供复核，不是计划正文）：` : `Previous review (version ${input.previous.round}; context, not part of the plan):`}\n${input.previous.comments.map((comment) => `- ${comment.target ? `[${comment.target.address}] ` : ""}${comment.text}`).join("\n")}\n`
+		: "";
+	const onConcerns = input.returnOnConcerns
+		? z
+			? "系统会直接把计划和意见退回给规划者修改，不需要用户再点退回。"
+			: "The system returns the plan and comments to the planner for revision without another user click."
+		: z
+			? "用户看着这些意见做决定；计划不会自动退回。"
+			: "The user decides with those comments in view; the plan is not returned automatically.";
+	return z
+		? `计划审查：审查大纲里的这份计划，只提交结论，不要自行修改计划。
 
 待审查 ID：${input.requestId}
 计划根：\`${input.address}\`（第 ${input.version} 版）
 ${summary}
 提交的计划（每块前面是它的短 id）：
 ${input.plan}
-
-检查：计划是否具体、可执行；是否符合用户的请求、范围合适；步骤的顺序是否可行、前置是否写明；是否还有本该先问用户的选择没定；背景能否让只大概了解这个项目的人想起这是在做什么；风险和不可逆的步骤是否写进了「${NOTABLE_POINTS_TITLE["zh-CN"]}」。
+${previous}
+检查：计划是否具体、可执行；是否符合用户的请求、范围合适；步骤的顺序是否可行、前置是否写明；是否还有本该先问用户的选择没定；背景能否让只大概了解这个项目的人想起这是在做什么；风险和不可逆的步骤是否写进了「${NOTABLE_POINTS_TITLE["zh-CN"]}」。如果有上一轮意见，先核对哪些仍影响当前计划，不重复已解决或不成立的意见。没有必须修改的实质问题时就给出无意见，不必凑数。
 
 只调用一次 PlanReview 给出结论：
 - \`verdict: "ok"\`，不带意见：你没有疑问。计划会替用户按草稿批准并开始执行。
-- \`verdict: "concerns"\`，1 到 ${input.limits.comments} 条意见：每条只说一个问题，简短具体（不超过 ${input.limits.chars} 字）；针对计划里某一块时，用 \`target\` 写它的短 id（如上面方括号里的）。意见会写在计划下的「${getOutlinePlanReviewTitle(locale, input.version)}」块里，用户看着这些意见做决定；计划不会退回给规划者。
+- \`verdict: "concerns"\`，1 到 ${input.limits.comments} 条意见：每条只说一个问题，简短具体（不超过 ${input.limits.chars} 字）；针对计划里某一块时，用 \`target\` 写它的短 id（如上面方括号里的）。意见会写在计划下的「${getOutlinePlanReviewTitle(locale, input.version)}」块里。${onConcerns}
 
 你最多有两轮。只调用 PlanReview，不调用其他工具。第一次调用被拒绝时，按工具结果在第二轮改正。不要调用 ExitPlanMode 或 OutlineEdit，也不要自己把意见写到别处。`
-		: `Plan review: a plan in the outline is about to go to the user for approval. You review it; the user, not you, approves or returns it.
+		: `Plan review: review the submitted outline plan. Give a verdict only; do not edit the plan yourself.
 
 Pending review ID: ${input.requestId}
 Plan root: \`${input.address}\` (version ${input.version})
 ${summary}
 The plan as submitted (each block after its short id):
 ${input.plan}
-
-Check that the plan is specific and actionable; that it matches what the user asked for, in scope; that its steps are in a workable order with their prerequisites stated; that no choice is left open the user should have made first; that its background lets someone who knows the project only roughly recall what this is; and that risks and irreversible steps are under "${NOTABLE_POINTS_TITLE.en}".
+${previous}
+Check that the plan is specific and actionable; that it matches what the user asked for, in scope; that its steps are in a workable order with their prerequisites stated; that no choice is left open the user should have made first; that its background lets someone who knows the project only roughly recall what this is; and that risks and irreversible steps are under "${NOTABLE_POINTS_TITLE.en}". If a previous review is present, check which concerns still affect this plan. Do not repeat resolved or unfounded concerns. If nothing material needs changing, give a verdict of no concerns rather than inventing a finding.
 
 Give your verdict with one call of PlanReview:
 - \`verdict: "ok"\` with no comments: you have no concerns. The plan is then approved as a draft on the user's behalf and executed.
-- \`verdict: "concerns"\` with 1 to ${input.limits.comments} comments: one concern each, short and concrete (at most ${input.limits.chars} characters); when one is about a block of the plan, give its short id (as in the brackets above) as \`target\`. The comments are written under the plan as "${getOutlinePlanReviewTitle(locale, input.version)}", and the user decides with them in view; the plan is not sent back to the planner.
+- \`verdict: "concerns"\` with 1 to ${input.limits.comments} comments: one concern each, short and concrete (at most ${input.limits.chars} characters); when one is about a block of the plan, give its short id (as in the brackets above) as \`target\`. The comments are written under the plan as "${getOutlinePlanReviewTitle(locale, input.version)}". ${onConcerns}
 
 You have at most two rounds. Call only PlanReview, no other tool. If the first call is refused, correct it in the second round from the tool result. Do not call ExitPlanMode or OutlineEdit, and do not write the comments anywhere yourself.`;
 }

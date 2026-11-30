@@ -1029,6 +1029,8 @@ export function planReviewBlockId(requestId: string, round: number): string {
 /** One of the version's reviews, as {@link planReviewBlocks} finds it. */
 export interface OutlinePlanReviewFound {
 	sid: string;
+	/** The commit that created this review, also the plan baseline on a manual return. */
+	writtenSeq: number;
 	/** The ExitPlanMode call the review was written for (its commit's tool call). */
 	toolCallId: string | null;
 	/**
@@ -1091,6 +1093,7 @@ export async function planReviewBlocks(
 			: { omittable: false, quiet: [] };
 		out.set(first.blockId, {
 			sid: block?.sid ?? "",
+			writtenSeq: commit.seq,
 			toolCallId: commit.toolCallId,
 			...written,
 		});
@@ -1165,16 +1168,29 @@ export async function readPlanReview(args: {
 	blockId: string;
 	round: number;
 	toolCallId?: string | null;
+	/** Match the review committed together with the previous version's return. */
+	returned?: boolean;
 	store?: OutlineStore;
 }): Promise<OutlinePlanReviewBlock | null> {
 	const store = args.store ?? outlineStore;
 	const root = await store.getBlock(args.rootId);
 	const plan = root && !root.deleted ? root.taskJson?.plan : undefined;
-	if (!root || !plan || plan.by !== args.session || plan.round + 1 !== args.round) return null;
-	const written = (await planReviewBlocks(store, args.session, root, plan.baseSeq)).get(
-		args.blockId,
-	);
-	if (!written || (args.toolCallId && written.toolCallId !== args.toolCallId)) return null;
+	if (!root || !plan || plan.by !== args.session) return null;
+	if (
+		args.returned
+			? plan.state !== "planning" || plan.round !== args.round
+			: plan.round + 1 !== args.round
+	)
+		return null;
+	const written = (
+		await planReviewBlocks(store, args.session, root, plan.baseSeq - (args.returned ? 1 : 0))
+	).get(args.blockId);
+	if (
+		!written ||
+		(args.returned && written.writtenSeq !== plan.baseSeq) ||
+		(args.toolCallId && written.toolCallId !== args.toolCallId)
+	)
+		return null;
 	const space = await store.getSpace(root.spaceId);
 	return space
 		? await reviewFromBlock(store, space, { id: args.blockId, sid: written.sid }, args.round)
@@ -1284,6 +1300,8 @@ export async function writePlanReview(args: {
 	userId: string | null;
 	locale: Locale;
 	toolCallId?: string | null;
+	/** For a manual review, recheck permission and claim the gate before writing the return. */
+	beforeReturn?: () => Promise<void>;
 	store?: OutlineStore;
 	now?: () => Date;
 }): Promise<OutlinePlanReviewBlock> {
@@ -1351,6 +1369,15 @@ export async function writePlanReview(args: {
 			}
 			ops.push({ op: "insert", parent: { tempId: "review" }, content: `${link}${text}` });
 		}
+		if (args.beforeReturn) {
+			await args.beforeReturn();
+			// The root's new baseline identifies this review as the one that caused the return.
+			ops.push({
+				op: "setTask",
+				block: { id: block.id },
+				task: { plan: { state: "planning", by: args.session, round: args.round } },
+			});
+		}
 		await writeOutline(
 			{
 				spaceId: space.id,
@@ -1359,7 +1386,9 @@ export async function writePlanReview(args: {
 				responsibleUserId: args.userId,
 				narratorId: args.session,
 				...(args.toolCallId ? { toolCallId: args.toolCallId } : {}),
-				summary: `plan ${address}: review of version ${args.round} (${args.comments.length} comment(s))`,
+				summary: args.beforeReturn
+					? `plan ${address} returned by review (version ${args.round}; ${args.comments.length} comment(s))`
+					: `plan ${address}: review of version ${args.round} (${args.comments.length} comment(s))`,
 			},
 			{ store, kind: "plan", ...(args.now ? { now: args.now } : {}) },
 		);

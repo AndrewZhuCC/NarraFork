@@ -30,7 +30,7 @@ export type PlanReflectionStatus =
 export type ExitPlanReflectionDecision =
 	| { action: "confirm"; reflection?: string }
 	| { action: "confirm_compact"; reflection?: string }
-	| { action: "revise"; feedback: string }
+	| { action: "revise"; feedback: string; outlineReturned?: true }
 	/**
 	 * An outline plan's review handed it to a person (PR 8b): it left comments (`input`: the
 	 * submission with them), or it could not finish. The call waits for a person like any
@@ -49,6 +49,7 @@ interface ExitPlanReflectionMeta {
 	abortController?: AbortController;
 	/** A manual outline review may only apply while its initiator still has write access. */
 	assertStillAllowed?: () => Promise<void>;
+	returnOutlineOnConcerns?: boolean;
 	/** Original persisted start time when restoring this gate. */
 	restoredStartedAt?: string;
 	/**
@@ -316,15 +317,24 @@ async function resolveExitPlanReflection(
 	const pending = pendingExitPlanReflections.get(requestId);
 	if (!pending || pending.resolved || pending.reflectionStoppedByUser) return false;
 	pending.resolved = true;
+	await finishExitPlanReflection(pending, decision, status, reason);
+	return true;
+}
+
+async function finishExitPlanReflection(
+	pending: ExitPlanReflectionPending,
+	decision: ExitPlanReflectionDecision,
+	status: Exclude<PlanReflectionStatus, "running" | "awaiting_user" | "aborted">,
+	reason?: string,
+): Promise<void> {
 	await markExitPlanReflectionStatus(
 		pending,
 		status,
 		reason,
 		decision.action === "confirm_compact",
 	);
-	if (pendingExitPlanReflections.delete(requestId)) notifyHumanAttentionChanged();
+	if (pendingExitPlanReflections.delete(pending.requestId)) notifyHumanAttentionChanged();
 	pending.resolve(decision);
-	return true;
 }
 
 export async function confirmExitPlanReflection(
@@ -656,7 +666,26 @@ export const planReviewTool: ToolDefinition = {
 		if (args.verdict !== "concerns") {
 			return { output: 'verdict must be "ok" or "concerns".', isError: true };
 		}
-		const { reviewOutlinePlan } = await import("@server/services/outline-plan-mode");
+		const { outlinePlanReflectionReturnMessage, reviewOutlinePlan } = await import(
+			"@server/services/outline-plan-mode"
+		);
+		const locale = ctx.locale === "zh-CN" ? "zh-CN" : "en";
+		let claimedReturn = false;
+		const beforeReturn = pending.returnOutlineOnConcerns
+			? async () => {
+					await pending.assertStillAllowed?.();
+					if (
+						pendingExitPlanReflections.get(requestId) !== pending ||
+						pending.resolved ||
+						pending.reflectionStoppedByUser ||
+						pending.abortController?.signal.aborted
+					) {
+						throw new Error("The plan review is no longer active");
+					}
+					pending.resolved = true;
+					claimedReturn = true;
+				}
+			: undefined;
 		const reviewed = await reviewOutlinePlan({
 			narratorId: pending.narratorId,
 			requestId,
@@ -664,10 +693,30 @@ export const planReviewTool: ToolDefinition = {
 			toolCallId: pending.toolCallId ?? null,
 			input: pending.inputJson,
 			comments,
+			beforeReturn,
 			userId: ctx.userId ?? null,
-			locale: ctx.locale === "zh-CN" ? "zh-CN" : "en",
+			locale,
+		}).catch((error) => {
+			if (claimedReturn) pending.resolved = false;
+			throw error;
 		});
-		if (!reviewed.ok) return { output: `PlanReview refused: ${reviewed.message}`, isError: true };
+		if (!reviewed.ok) {
+			if (claimedReturn) pending.resolved = false;
+			return { output: `PlanReview refused: ${reviewed.message}`, isError: true };
+		}
+		if (claimedReturn) {
+			pending.inputJson = reviewed.input;
+			const feedback = outlinePlanReflectionReturnMessage(reviewed.input, locale);
+			await finishExitPlanReflection(
+				pending,
+				{ action: "revise", feedback, outlineReturned: true },
+				"cancelled",
+				locale === "zh-CN"
+					? "已退回给模型修改，无需再次点击。"
+					: "Returned to the planner for revision. No further action needed.",
+			);
+			return { output: "Plan review: comments saved and the plan returned to the planner." };
+		}
 		const ok = await handOverExitPlanReflection(requestId, {
 			reason: `Plan review left ${reviewed.review.count} comment(s) under the plan; awaiting user decision`,
 			input: reviewed.input,

@@ -404,14 +404,17 @@ describe("measureInlinePermission — an outline plan's approval (outline P2 PR 
 		};
 		expect(predictInlinePermission(base, { innerWidth: 600, canDecide: true })).toMatchObject({
 			isExitPlanMode: true,
-			outlinePlanSummaryRows: 1,
+			outlinePlanSummaryRows: 2,
 		});
+		expect(
+			predictInlinePermission(base, { innerWidth: 600, canDecide: false })?.outlinePlanSummaryRows,
+		).toBe(1);
 		expect(
 			predictInlinePermission(
 				{ ...base, inputJson: { ...base.inputJson, _planSummary: "Added a step" } },
 				{ innerWidth: 600, canDecide: true },
 			)?.outlinePlanSummaryRows,
-		).toBe(2);
+		).toBe(3);
 		// A plan-file plan is predicted as before.
 		expect(
 			predictInlinePermission(
