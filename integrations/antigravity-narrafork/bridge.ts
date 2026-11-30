@@ -210,6 +210,7 @@ function runMcp() {
 						cwd,
 						model,
 						fastModeOverride,
+						permissionMode: cwd ? config.projectPermissionMode : undefined,
 						deviceId: config.deviceId,
 						deviceIds: [config.deviceId],
 					}),

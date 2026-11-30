@@ -15,7 +15,12 @@ const scopes = [
 	"event.subscribe",
 ];
 
-export type Config = { origin: string; clientId: string; deviceId?: string };
+export type Config = {
+	origin: string;
+	clientId: string;
+	deviceId?: string;
+	projectPermissionMode?: "readOnly" | "dontAsk" | "bypassPermissions";
+};
 type Tokens = {
 	origin: string;
 	clientId: string;
